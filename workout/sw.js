@@ -1,6 +1,6 @@
 // オフラインでも動くようにアプリのファイルをキャッシュする
 // ファイルを更新したら VERSION を上げる
-const VERSION = 'workout-v1';
+const VERSION = 'workout-v2';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

@@ -52,7 +52,7 @@ button:active { transform: scale(0.97); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 button.danger { color: var(--danger); }
 button.full { width: 100%; margin-top: 10px; }
-input[type="text"], input[type="number"], input[type="date"], select {
+input[type="text"], input[type="number"], input[type="date"], select, textarea {
   width: 100%;
   border: 1px solid var(--line);
   background: var(--card);
@@ -66,9 +66,10 @@ h3 { font-size: 16px; margin: 16px 0 8px; }
 .card h3 { margin-top: 0; }
 
 .app-header {
-  position: sticky; top: 0; z-index: 10;
+  /* iPhoneの画面上部（時計の下あたり）はぼかしがかかるので、固定せず少し下げる */
   display: flex; align-items: center; justify-content: space-between;
-  padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+  max-width: 640px; margin: 0 auto;
+  padding: calc(28px + env(safe-area-inset-top)) 16px 12px;
   background: var(--bg);
 }
 .app-header h1 { font-size: 22px; }
@@ -224,3 +225,8 @@ main { max-width: 640px; margin: 0 auto; padding: 0 16px; }
 }
 .toast.show { transform: translate(-50%, 0); }
 .toast.gold { background: var(--gold); color: #fff; }
+
+/* メモ */
+.memo-card textarea { resize: vertical; line-height: 1.5; display: block; }
+.memo-saved { min-height: 1.2em; margin-top: 4px; text-align: right; }
+.day-memo { white-space: pre-wrap; background: var(--bg); border-radius: 10px; padding: 8px 10px; margin: 8px 0 0; font-size: 14px; }

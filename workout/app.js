@@ -10,10 +10,12 @@ const DEFAULT_EXERCISES = [
   ['ショルダープレス', 'strength', '肩'], ['サイドレイズ', 'strength', '肩'],
   ['バーベルカール', 'strength', '腕'], ['トライセプスエクステンション', 'strength', '腕'],
   ['クランチ', 'bodyweight', '腹'],
-  ['ランニング', 'cardio', '有酸素'], ['ウォーキング', 'cardio', '有酸素'], ['エアロバイク', 'cardio', '有酸素'],
+  ['ランニング', 'cardio', '有酸素'], ['ウォーキング', 'cardio', '有酸素'], ['エアロバイク', 'cardio', '有酸素'], ['ダッシュ', 'dash', '有酸素'],
 ];
 const PARTS = ['胸', '背中', '脚', '肩', '腕', '腹', '有酸素', 'その他'];
-const TYPE_LABEL = { strength: '筋トレ', bodyweight: '自重', cardio: '有酸素' };
+const TYPE_LABEL = { strength: '筋トレ', bodyweight: '自重', cardio: '有酸素', dash: 'ダッシュ' };
+// 有酸素系（青で表示・セット番号なし）
+const isRun = type => type === 'cardio' || type === 'dash';
 
 function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -30,7 +32,8 @@ function defaultState() {
       { id: uid(), name: '脚の日', exIds: ['スクワット', 'レッグプレス', 'ブルガリアンスクワット'].map(byName) },
     ],
     logs: [],
-    settings: { rest: 90, autoTimer: true, sound: true, vibe: true },
+    notes: {},
+    settings: { rest: 90, autoTimer: true, sound: true, vibe: true, dashAdded: true },
   };
 }
 
@@ -41,13 +44,22 @@ function load() {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
       const s = JSON.parse(raw);
-      if (isValidState(s)) {
-        s.settings = Object.assign(defaultState().settings, s.settings);
-        return s;
-      }
+      if (isValidState(s)) return migrate(s);
     }
   } catch (e) { /* 読めなければ初期データ */ }
   return defaultState();
+}
+
+// 古いバージョンのデータを今の形にそろえる
+function migrate(s) {
+  const hadDash = s.settings && s.settings.dashAdded;
+  s.settings = Object.assign(defaultState().settings, s.settings);
+  if (!s.notes || typeof s.notes !== 'object') s.notes = {};
+  // ダッシュ種目を一度だけ追加（同じ名前があれば何もしない）
+  if (!hadDash && !s.exercises.some(e => e.name === 'ダッシュ')) {
+    s.exercises.push({ id: uid(), name: 'ダッシュ', type: 'dash', part: '有酸素' });
+  }
+  return s;
 }
 
 function isValidState(s) {
@@ -104,6 +116,7 @@ const e1rm = (w, r) => (r === 1 ? w : w * (1 + r / 30)); // Epley式
 function setText(ex, s) {
   if (ex.type === 'strength') return `${fmtNum(s.w)}kg × ${s.r}回`;
   if (ex.type === 'bodyweight') return `${s.r}回`;
+  if (ex.type === 'dash') return `${fmtNum(s.m)}m × ${s.n}本`;
   let t = `${fmtNum(s.min)}分`;
   if (s.km) {
     const pace = s.min / s.km;
@@ -119,6 +132,10 @@ function logSummary(ex, log) {
     const min = log.sets.reduce((a, s) => a + s.min, 0);
     const km = log.sets.reduce((a, s) => a + (s.km || 0), 0);
     return `${fmtNum(min)}分` + (km ? ` / ${fmtNum(km)}km` : '');
+  }
+  if (ex.type === 'dash') {
+    const total = log.sets.reduce((a, s) => a + s.m * s.n, 0);
+    return log.sets.map(x => setText(ex, x)).join('、') + (log.sets.length > 1 ? `（計${fmtNum(total)}m）` : '');
   }
   // 同じ内容のセットはまとめる（60kg × 10回 × 3セット）
   const groups = [];
@@ -140,6 +157,10 @@ const METRICS = {
   bodyweight: [
     { key: 'maxR', label: '最大回数', unit: '回', set: s => s.r },
     { key: 'totalR', label: '合計回数', unit: '回', day: sets => sets.reduce((a, s) => a + s.r, 0) },
+  ],
+  dash: [
+    { key: 'dist', label: '合計距離', unit: 'm', day: sets => sets.reduce((a, s) => a + s.m * s.n, 0) },
+    { key: 'cnt', label: '合計本数', unit: '本', day: sets => sets.reduce((a, s) => a + s.n, 0) },
   ],
   cardio: [
     { key: 'min', label: '時間', unit: '分', day: sets => sets.reduce((a, s) => a + s.min, 0) },
@@ -178,8 +199,8 @@ function personalBests(exId) {
 // ある種目で「自己ベストを出したセット」を特定（最大重量・最大回数のみ、最初に達成したセット）
 function prSetKeys(exId) {
   const ex = exById(exId);
-  if (ex.type === 'cardio') return new Set();
   const metric = METRICS[ex.type][0];
+  if (!metric.set) return new Set();
   let best = -Infinity, key = null;
   const logs = state.logs.filter(l => l.exId === exId).sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order);
   for (const l of logs) {
@@ -238,6 +259,8 @@ function renderLog() {
     state.menus.map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('');
   $('#exerciseAdd').innerHTML = exerciseOptions('種目を追加…');
 
+  $('#dayMemo').value = state.notes[logDate] || '';
+  $('#memoSaved').textContent = '';
   const logs = state.logs.filter(l => l.date === logDate).sort((a, b) => a.order - b.order);
   $('#logEmpty').classList.toggle('hidden', logs.length > 0);
 
@@ -247,7 +270,7 @@ function renderLog() {
     const prev = previousLog(ex.id, logDate);
     const prKeys = prSetKeys(ex.id);
     const last = l.sets[l.sets.length - 1] || (prev && prev.sets[prev.sets.length - 1]) || {};
-    const cardio = ex.type === 'cardio';
+    const cardio = isRun(ex.type);
 
     let input;
     if (ex.type === 'strength') {
@@ -259,6 +282,11 @@ function renderLog() {
       input = `<div class="set-input single">
         <label class="unit"><input type="number" inputmode="numeric" step="1" min="1" name="r" value="${last.r ?? ''}" placeholder="回数"><span>回</span></label>
         <button class="primary" data-action="add-set" data-log="${l.id}">＋セット</button></div>`;
+    } else if (ex.type === 'dash') {
+      input = `<div class="set-input">
+        <label class="unit"><input type="number" inputmode="decimal" step="10" min="1" name="m" value="${last.m ?? ''}" placeholder="距離"><span>m</span></label>
+        <label class="unit"><input type="number" inputmode="numeric" step="1" min="1" name="n" value="${last.n ?? ''}" placeholder="本数"><span>本</span></label>
+        <button class="primary" data-action="add-set" data-log="${l.id}">＋記録</button></div>`;
     } else {
       input = `<div class="set-input">
         <label class="unit"><input type="number" inputmode="decimal" step="1" min="0" name="min" value="${last.min ?? ''}" placeholder="時間"><span>分</span></label>
@@ -291,6 +319,16 @@ function addLog(exId) {
   state.logs.push(log);
   return log;
 }
+
+// メモは入力のたびに自動保存
+let memoTimer;
+$('#dayMemo').addEventListener('input', e => {
+  const text = e.target.value;
+  if (text.trim()) state.notes[logDate] = text;
+  else delete state.notes[logDate];
+  clearTimeout(memoTimer);
+  memoTimer = setTimeout(() => { save(); $('#memoSaved').textContent = '保存しました'; }, 400);
+});
 
 $('#logDate').addEventListener('change', e => { logDate = e.target.value || today(); renderLog(); });
 $('#prevDay').addEventListener('click', () => { logDate = addDays(logDate, -1); renderLog(); });
@@ -333,6 +371,10 @@ $('#logList').addEventListener('click', e => {
       const r = Math.round(val('r'));
       if (!(r >= 1)) return toast('回数を入力してください');
       set = { r };
+    } else if (ex.type === 'dash') {
+      const m = val('m'), n = Math.round(val('n'));
+      if (!(m > 0) || !(n >= 1)) return toast('距離と本数を入力してください');
+      set = { m, n };
     } else {
       const min = val('min'), km = val('km');
       if (!(min > 0)) return toast('時間（分）を入力してください');
@@ -404,12 +446,12 @@ function renderHistory() {
     if (logs.length) {
       cls.push('has');
       trainDays++;
-      if (logs.every(l => exById(l.exId).type === 'cardio')) cls.push('cardio-only');
+      if (logs.every(l => isRun(exById(l.exId).type))) cls.push('cardio-only');
       totalMin += logs.filter(l => exById(l.exId).type === 'cardio').reduce((a, l) => a + l.sets.reduce((b, s) => b + s.min, 0), 0);
     }
     if (date === t) cls.push('today');
     if (date === selectedDay) cls.push('sel');
-    html += `<button class="${cls.join(' ')}" data-date="${date}">${d}${logs.length ? `<span class="dots">${'●'.repeat(Math.min(logs.length, 4))}</span>` : ''}</button>`;
+    html += `<button class="${cls.join(' ')}" data-date="${date}">${d}${logs.length || state.notes[date] ? `<span class="dots">${'●'.repeat(Math.min(logs.length, 4))}${state.notes[date] ? '✎' : ''}</span>` : ''}</button>`;
   }
   $('#calGrid').innerHTML = html;
   $('#calStats').textContent = `今月のトレーニング：${trainDays}日` + (totalMin ? ` ／ 有酸素 ${fmtNum(totalMin)}分` : '');
@@ -426,6 +468,7 @@ function renderDayDetail() {
       const ex = exById(l.exId);
       return `<div class="day-item"><b>${esc(ex.name)}</b><span class="muted">${esc(logSummary(ex, l))}</span></div>`;
     }).join('') : '<p class="muted">記録なし</p>'}
+    ${state.notes[selectedDay] ? `<p class="day-memo">📝 ${esc(state.notes[selectedDay])}</p>` : ''}
     <button class="primary full" data-open="${selectedDay}">この日の記録を${logs.length ? '編集' : '追加'}</button>
   </div>`;
 }
@@ -482,7 +525,7 @@ function renderChart() {
     pts = pts.filter(p => p.date >= from);
   }
   const box = $('#chartBox');
-  box.classList.toggle('cardio', ex.type === 'cardio');
+  box.classList.toggle('cardio', isRun(ex.type));
   box.innerHTML = pts.length ? drawChart(pts, metric.unit) + chartSummary(pts, metric.unit) : '<p class="empty">この期間の記録はありません</p>';
 
   $('#prList').innerHTML = renderPRs();
@@ -542,7 +585,7 @@ function renderPRs() {
   return state.exercises.filter(e => used.has(e.id)).map(ex => {
     const pbs = personalBests(ex.id).filter(p => p.best);
     return `<div class="card pr-row">
-      <div><b>${esc(ex.name)}</b><br><span class="tag ${ex.type === 'cardio' ? 'cardio' : ''}" style="margin:0">${esc(ex.part)}</span></div>
+      <div><b>${esc(ex.name)}</b><br><span class="tag ${isRun(ex.type) ? 'cardio' : ''}" style="margin:0">${esc(ex.part)}</span></div>
       <div class="pr-val">${pbs.map(p => `${p.metric.label} ${fmtNum(p.best.v)}${p.metric.unit} <span class="pr-date">${fmtDate(p.best.date, false)}</span>`).join('<br>')}</div>
     </div>`;
   }).join('');
@@ -657,7 +700,7 @@ function renderSettings() {
 }
 
 $('#exType').addEventListener('change', e => {
-  if (e.target.value === 'cardio') $('#exPart').value = '有酸素';
+  if (isRun(e.target.value)) $('#exPart').value = '有酸素';
   else if ($('#exPart').value === '有酸素') $('#exPart').value = '胸';
 });
 
@@ -718,8 +761,7 @@ $('#importFile').addEventListener('change', async e => {
     const data = JSON.parse(await file.text());
     if (!isValidState(data)) throw new Error('invalid');
     if (!confirm(`バックアップ（記録 ${data.logs.length}件）で今のデータを上書きしますか？`)) return;
-    data.settings = Object.assign(defaultState().settings, data.settings);
-    state = data;
+    state = migrate(data);
     save();
     toast('復元しました');
     render();
