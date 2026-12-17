@@ -259,8 +259,6 @@ function renderLog() {
     state.menus.map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('');
   $('#exerciseAdd').innerHTML = exerciseOptions('種目を追加…');
 
-  $('#dayMemo').value = state.notes[logDate] || '';
-  $('#memoSaved').textContent = '';
   const logs = state.logs.filter(l => l.date === logDate).sort((a, b) => a.order - b.order);
   $('#logEmpty').classList.toggle('hidden', logs.length > 0);
 
@@ -268,6 +266,7 @@ function renderLog() {
     const ex = exById(l.exId);
     if (!ex) return '';
     const prev = previousLog(ex.id, logDate);
+    const prevMemo = previousMemo(ex.id, logDate);
     const prKeys = prSetKeys(ex.id);
     const last = l.sets[l.sets.length - 1] || (prev && prev.sets[prev.sets.length - 1]) || {};
     const cardio = isRun(ex.type);
@@ -300,6 +299,7 @@ function renderLog() {
         <button class="ex-remove" data-action="remove-log" data-log="${l.id}">削除</button>
       </div>
       <div class="prev">${prev ? `前回 ${fmtDate(prev.date, false)}：${esc(logSummary(ex, prev))}` : '初めての記録'}</div>
+      ${prevMemo ? `<div class="prev-memo">📝 前回のメモ（${fmtDate(prevMemo.date, false)}）<br>${esc(prevMemo.memo)}</div>` : ''}
       <ul class="sets">${l.sets.map((s, i) => `<li>
         <span class="no">${cardio ? '' : i + 1}</span>
         <span class="val">${esc(setText(ex, s))}</span>
@@ -307,6 +307,8 @@ function renderLog() {
         <button class="del" data-action="del-set" data-log="${l.id}" data-i="${i}" aria-label="削除">✕</button>
       </li>`).join('')}</ul>
       ${input}
+      <textarea class="ex-memo" data-log="${l.id}" rows="2" maxlength="500" placeholder="メモ（例：次回は${ex.type === 'strength' ? '65kgでやる' : ex.type === 'dash' ? '150mに挑戦' : ex.type === 'cardio' ? '35分走る' : '12回やる'}）">${esc(l.memo || '')}</textarea>
+      <div class="muted small memo-saved"></div>
     </div>`;
   }).join('');
 }
@@ -320,15 +322,26 @@ function addLog(exId) {
   return log;
 }
 
-// メモは入力のたびに自動保存
+// 種目ごとのメモ：入力のたびに自動保存（書き直すと入力中の文字が消えるので再描画はしない）
 let memoTimer;
-$('#dayMemo').addEventListener('input', e => {
+$('#logList').addEventListener('input', e => {
+  if (!e.target.matches('.ex-memo')) return;
+  const log = state.logs.find(l => l.id === e.target.dataset.log);
+  if (!log) return;
   const text = e.target.value;
-  if (text.trim()) state.notes[logDate] = text;
-  else delete state.notes[logDate];
+  if (text.trim()) log.memo = text;
+  else delete log.memo;
+  const status = e.target.nextElementSibling;
   clearTimeout(memoTimer);
-  memoTimer = setTimeout(() => { save(); $('#memoSaved').textContent = '保存しました'; }, 400);
+  memoTimer = setTimeout(() => { save(); status.textContent = '保存しました'; }, 400);
 });
+
+// その日より前で、いちばん新しいメモ
+function previousMemo(exId, date) {
+  return state.logs
+    .filter(l => l.exId === exId && l.date < date && l.memo)
+    .sort((a, b) => b.date.localeCompare(a.date))[0];
+}
 
 $('#logDate').addEventListener('change', e => { logDate = e.target.value || today(); renderLog(); });
 $('#prevDay').addEventListener('click', () => { logDate = addDays(logDate, -1); renderLog(); });
@@ -409,7 +422,7 @@ $('#logList').addEventListener('click', e => {
   }
 
   if (b.dataset.action === 'remove-log') {
-    if (log.sets.length && !confirm(`${ex.name} の記録（${log.sets.length}件）を削除しますか？`)) return;
+    if ((log.sets.length || log.memo) && !confirm(`${ex.name} の記録${log.sets.length ? `（${log.sets.length}件）` : ''}${log.memo ? 'とメモ' : ''}を削除しますか？`)) return;
     state.logs = state.logs.filter(l => l !== log);
     save();
     renderLog();
@@ -466,7 +479,7 @@ function renderDayDetail() {
     <h3>${fmtDate(selectedDay)}</h3>
     ${logs.length ? logs.map(l => {
       const ex = exById(l.exId);
-      return `<div class="day-item"><b>${esc(ex.name)}</b><span class="muted">${esc(logSummary(ex, l))}</span></div>`;
+      return `<div class="day-item"><b>${esc(ex.name)}</b><span class="muted">${esc(logSummary(ex, l))}</span>${l.memo ? `<p class="day-memo">📝 ${esc(l.memo)}</p>` : ''}</div>`;
     }).join('') : '<p class="muted">記録なし</p>'}
     ${state.notes[selectedDay] ? `<p class="day-memo">📝 ${esc(state.notes[selectedDay])}</p>` : ''}
     <button class="primary full" data-open="${selectedDay}">この日の記録を${logs.length ? '編集' : '追加'}</button>
